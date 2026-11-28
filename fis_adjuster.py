@@ -22,7 +22,7 @@ import serial
 FACTORY = [0x50, 0x50, 0x50, 0x50, 0x50, 0x50, 0x4D, 0x4D, 0x40, 0x1F]
 XAXIS = [0x21, 0x3E, 0x79, 0xA5, 0xB7, 0xBF, 0xC6, 0xCC, 0xD1, 0xD6]
 FLOOR = 0x10            # 0x10 already ghosts at room temperature
-VERSION = '1.4.1'
+VERSION = '1.4.2'
 # Measured shape, EXPERIMENTAL: freezer and heated-bed runs on ONE cluster (bench D11, 2026-11-14). Offsets from point 3
 # (x 0x79, about 15 C): the hot points get 0x04 more drive (the D11 took 0x20, but that overdrove the car D13 when warm), the cold points 0x1C less. Hotter needed more drive all the way
 # from -8 to 36 C, and cold overdrive washed the display out, so the factory's extra cold-end drive is dropped.
@@ -248,7 +248,10 @@ class Cluster:
             raise Fail('not a B5/C5/A3 VDO cluster: %r' % name)
         self.ident = name
         self.outside = None                # outside temperature from measuring block 2, field 4 (cars only; None if not plausible)
-        if not getattr(self, 'no_blocks', False):
+        # KOMBI+WEGFAHRS units (immobilizer): straight to the unlock after the first ident, like kw1281test's
+        # AudiC5Cluster: an "unlock additional commands" block (may be NAKed), then two mode passwords. Untested here.
+        immo = 'WEGFAHRS' in name
+        if not immo and not getattr(self, 'no_blocks', False):
             try:
                 self.send_block(0x29, [2])
                 b = self.recv_block()
@@ -259,23 +262,24 @@ class Cluster:
                 t = b[13] * (b[14] - 100) * 0.1
                 if -40 <= t <= 60:
                     self.outside = t
-        self.send_block(0x00)              # ident again, then answer the 4th block with the mode login
-        for _ in range(3):
+        if not immo:
+            self.send_block(0x00)          # ident again, then answer the 4th block with the mode login
+            for _ in range(3):
+                self.recv_block()
+                self.send_block(0x09)
             self.recv_block()
-            self.send_block(0x09)
-        self.recv_block()
-        # KOMBI+WEGFAHRS units: an "unlock additional commands" block first (may be NAKed), and a second mode password.
-        # Sequence from kw1281test's AudiC5Cluster; untested here.
-        immo = 'WEGFAHRS' in name
+        got = []
         if immo:
             self.send_block(0x1B, [0x80, 0x01, 0x02, 0x03, 0x04])
-            self.recv_block()
+            got.append(hx(self.recv_block()[2:]))
         for mpw in (b'loginas9', b'n7KB2Qat') if immo else (b'loginas9',):
             self.send_block(0x1B, [0x80] + list(mpw))
-            if self.recv_block()[2] == 0x09:
+            r = self.recv_block()
+            got.append(hx(r[2:]))
+            if r[2] == 0x09:
                 break
         else:
-            raise Fail('mode login refused')
+            raise Fail('mode login refused (replies: %s)' % ' | '.join(got))
         self.wait(1600)
         self.ser.baudrate, self.ser.parity = 19200, serial.PARITY_EVEN
         self.ser.reset_input_buffer()

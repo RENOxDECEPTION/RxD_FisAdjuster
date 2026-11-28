@@ -142,6 +142,9 @@ MIT, see [LICENSE](LICENSE). You can use, change and share it, including in othe
 
 ## Changes
 
+**1.4.2 (2026-11-28)**
+- KOMBI+WEGFAHRS: unlock right after the first ident, like kw1281test. A refused login now shows the cluster's replies. Untested.
+
 **1.4.1 (2026-11-28)**
 - KOMBI+WEGFAHRS login: unlock block and second mode password (from kw1281test), all four cluster passwords tried. Untested.
 
