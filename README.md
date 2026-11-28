@@ -142,6 +142,9 @@ MIT, see [LICENSE](LICENSE). You can use, change and share it, including in othe
 
 ## Changes
 
+**1.4.1 (2026-11-28)**
+- KOMBI+WEGFAHRS login: unlock block and second mode password (from kw1281test), all four cluster passwords tried. Untested.
+
 **1.4 (2026-11-28)**
 - KOMBI+WEGFAHRS clusters (C5 and A3 with the immobilizer in the cluster) accepted: same contrast table at 0x681. **Experimental and untested.** Odometer writes stay refused on them.
 - Fixed an ident with a garbled first character ("´B0920933M") being refused.

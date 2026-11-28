@@ -22,7 +22,7 @@ import serial
 FACTORY = [0x50, 0x50, 0x50, 0x50, 0x50, 0x50, 0x4D, 0x4D, 0x40, 0x1F]
 XAXIS = [0x21, 0x3E, 0x79, 0xA5, 0xB7, 0xBF, 0xC6, 0xCC, 0xD1, 0xD6]
 FLOOR = 0x10            # 0x10 already ghosts at room temperature
-VERSION = '1.4'
+VERSION = '1.4.1'
 # Measured shape, EXPERIMENTAL: freezer and heated-bed runs on ONE cluster (bench D11, 2026-11-14). Offsets from point 3
 # (x 0x79, about 15 C): the hot points get 0x04 more drive (the D11 took 0x20, but that overdrove the car D13 when warm), the cold points 0x1C less. Hotter needed more drive all the way
 # from -8 to 36 C, and cold overdrive washed the display out, so the factory's extra cold-end drive is dropped.
@@ -264,17 +264,31 @@ class Cluster:
             self.recv_block()
             self.send_block(0x09)
         self.recv_block()
-        self.send_block(0x1B, [0x80] + list(b'loginas9'))
-        if self.recv_block()[2] != 0x09:
+        # KOMBI+WEGFAHRS units: an "unlock additional commands" block first (may be NAKed), and a second mode password.
+        # Sequence from kw1281test's AudiC5Cluster; untested here.
+        immo = 'WEGFAHRS' in name
+        if immo:
+            self.send_block(0x1B, [0x80, 0x01, 0x02, 0x03, 0x04])
+            self.recv_block()
+        for mpw in (b'loginas9', b'n7KB2Qat') if immo else (b'loginas9',):
+            self.send_block(0x1B, [0x80] + list(mpw))
+            if self.recv_block()[2] == 0x09:
+                break
+        else:
             raise Fail('mode login refused')
         self.wait(1600)
         self.ser.baudrate, self.ser.parity = 19200, serial.PARITY_EVEN
         self.ser.reset_input_buffer()
         ver = self.d1([0x49])[4]
         pw = 'w10serie' if ver == 0x56 else 'w10kombi' if 0x57 <= ver <= 0x59 else '19xDR8xS' if ver >= 0x70 else 'vdokombi'
-        if self.d1([0x53, 0x9D] + list(pw.encode()))[2] != 0x06:
-            raise Fail('password refused')
-        self.d1([0x53, 0x96, 0x04])
+        for p in [pw] + [q for q in ('19xDR8xS', 'vdokombi', 'w10kombi', 'w10serie') if q != pw]:
+            if self.d1([0x53, 0x9D] + list(p.encode()))[2] == 0x06:
+                break
+        else:
+            raise Fail('password refused (version byte %02X)' % ver)
+        lvl = self.d1([0x53, 0x96, 0x04])
+        if len(lvl) > 4 and lvl[2] == 0x53 and lvl[3] != 7:
+            self.log('access level %d, not 7: EEPROM access may fail (version byte %02X)' % (lvl[3], ver))
         self.connected = True              # from here on Cancel is ignored: a job is never dropped half way
         CANCEL.clear()                     # a late press must not cancel a later reconnect or a safety restore
         self.log('connected: ' + name)
