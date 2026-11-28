@@ -142,6 +142,9 @@ MIT, see [LICENSE](LICENSE). You can use, change and share it, including in othe
 
 ## Changes
 
+**1.4.5 (2026-11-28)**
+- KOMBI+WEGFAHRS: more detail in the log (seed, key and the cluster's replies) to finish support.
+
 **1.4.4 (2026-11-28)**
 - KOMBI+WEGFAHRS: after the key is accepted, go straight to reading (like VAG K+CAN Commander) instead of re-checking the access level.
 

@@ -22,7 +22,7 @@ import serial
 FACTORY = [0x50, 0x50, 0x50, 0x50, 0x50, 0x50, 0x4D, 0x4D, 0x40, 0x1F]
 XAXIS = [0x21, 0x3E, 0x79, 0xA5, 0xB7, 0xBF, 0xC6, 0xCC, 0xD1, 0xD6]
 FLOOR = 0x10            # 0x10 already ghosts at room temperature
-VERSION = '1.4.4'
+VERSION = '1.4.5'
 # Measured shape, EXPERIMENTAL: freezer and heated-bed runs on ONE cluster (bench D11, 2026-11-14). Offsets from point 3
 # (x 0x79, about 15 C): the hot points get 0x04 more drive (the D11 took 0x20, but that overdrove the car D13 when warm), the cold points 0x1C less. Hotter needed more drive all the way
 # from -8 to 36 C, and cold overdrive washed the display out, so the factory's extra cold-end drive is dropped.
@@ -298,6 +298,7 @@ class Cluster:
             r = self.d1([0x53, 0x96, 0x02] + vdo_key(seed[3:13])) if ok else [0, 0, 0]
             if r[2] != 0x06:                # like VAG K+CAN Commander: an ACK here, then straight to reading
                 raise Fail('key refused (version %02X, seed %s, reply %s): please report' % (ver, hx(seed[3:-1]), hx(r[2:-1])))
+            self.log('seed %s, key %s, reply %s' % (hx(seed[3:-1]), hx(vdo_key(seed[3:13])), hx(r)))
         self.connected = True              # from here on Cancel is ignored: a job is never dropped half way
         CANCEL.clear()                     # a late press must not cancel a later reconnect or a safety restore
         self.log('connected: ' + name)
@@ -333,7 +334,7 @@ class Cluster:
         for c in range(a, a + 16, self.step):
             r = self.d1([0x72, self.step, c >> 8, c & 0xFF])
             if r[2] != 0x72 or len(r) != self.step + 4:
-                raise Fail('bad read reply at %03X' % c)
+                raise Fail('bad read reply at %03X: %s' % (c, hx(r)))
             out += r[3:3 + self.step]
         return out
 
@@ -342,8 +343,8 @@ class Cluster:
         for a in range(0, 2048, 16):
             try:
                 img += bytes(self.read16(a))
-            except Fail:                   # session lost: log in again and carry on from here
-                self.log('connection hiccup at %03X, reconnecting' % a)
+            except Fail as e:              # session lost: log in again and carry on from here
+                self.log('connection hiccup at %03X (%s), reconnecting' % (a, e))
                 time.sleep(2)
                 self.login()
                 img += bytes(self.read16(a))
