@@ -52,7 +52,7 @@ Contact sheets: [bench](images/sweep_sheet.jpg), [car](images/car_sweep.jpg).
 - Python 3 with `pip install pyserial` (tkinter ships with Python on Windows; on Linux install `python3-tk`).
 - Ignition on. On a bench: +12 V on blue 23 and 1, ground on blue 7, 9 and 24, K-line on green 28.
 
-> **C5 and A3 support is EXPERIMENTAL.** Every C5 and A3 read and write is untested, on the bench and in a car: no C5 or A3 cluster has been connected to this tool yet. It is based only on EEPROM dumps (13 C5, 25 A3) that match the B5 layout byte for byte, plus 13 KOMBI+WEGFAHRS dumps that have the same table at 0x681. **If you try it on a C5 or A3, please [open an issue](https://github.com/RENOxDECEPTION/RxD_FisAdjuster/issues) whether it worked or failed**, with your part number and ident.
+> **C5 and A3 support is EXPERIMENTAL.** One C5 has been tested so far (4B0 920 933 M KOMBI+WEGFAHRS, read and contrast write); no A3 yet. It is based only on EEPROM dumps (13 C5, 25 A3) that match the B5 layout byte for byte, plus 13 KOMBI+WEGFAHRS dumps that have the same table at 0x681. **If you try it on a C5 or A3, please [open an issue](https://github.com/RENOxDECEPTION/RxD_FisAdjuster/issues) whether it worked or failed**, with your part number and ident.
 
 ## Using the app
 
