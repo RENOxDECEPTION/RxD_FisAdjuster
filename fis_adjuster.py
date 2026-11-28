@@ -22,7 +22,7 @@ import serial
 FACTORY = [0x50, 0x50, 0x50, 0x50, 0x50, 0x50, 0x4D, 0x4D, 0x40, 0x1F]
 XAXIS = [0x21, 0x3E, 0x79, 0xA5, 0xB7, 0xBF, 0xC6, 0xCC, 0xD1, 0xD6]
 FLOOR = 0x10            # 0x10 already ghosts at room temperature
-VERSION = '1.4.5'
+VERSION = '1.4.6'
 # Measured shape, EXPERIMENTAL: freezer and heated-bed runs on ONE cluster (bench D11, 2026-11-14). Offsets from point 3
 # (x 0x79, about 15 C): the hot points get 0x04 more drive (the D11 took 0x20, but that overdrove the car D13 when warm), the cold points 0x1C less. Hotter needed more drive all the way
 # from -8 to 36 C, and cold overdrive washed the display out, so the factory's extra cold-end drive is dropped.
@@ -218,7 +218,7 @@ class Cluster:
             try:
                 return self._login()
             except Fail as e:
-                if t == 2:
+                if t == 2 or getattr(self, 'keyed', False):   # never repeat a seed/key: retries locked a C5 out (#1)
                     raise
                 self.log('login retry (%s)' % e)
                 self.ser.baudrate, self.ser.parity = 10400, serial.PARITY_NONE
@@ -295,6 +295,7 @@ class Cluster:
         if immo and not (len(lvl) > 4 and lvl[2] == 0x53 and lvl[3] == 7):   # they start at 3: seed/key to level 7
             seed = self.d1([0x53, 0x96, 0x01])
             ok = seed[2] == 0x53 and len(seed) == 14 and seed[11] in VDO_SECRET7 and seed[12] == 0
+            self.keyed = True
             r = self.d1([0x53, 0x96, 0x02] + vdo_key(seed[3:13])) if ok else [0, 0, 0]
             if r[2] != 0x06:                # like VAG K+CAN Commander: an ACK here, then straight to reading
                 raise Fail('key refused (version %02X, seed %s, reply %s): please report' % (ver, hx(seed[3:-1]), hx(r[2:-1])))
@@ -344,6 +345,8 @@ class Cluster:
             try:
                 img += bytes(self.read16(a))
             except Fail as e:              # session lost: log in again and carry on from here
+                if getattr(self, 'keyed', False):
+                    raise
                 self.log('connection hiccup at %03X (%s), reconnecting' % (a, e))
                 time.sleep(2)
                 self.login()
