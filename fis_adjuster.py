@@ -22,7 +22,7 @@ import serial
 FACTORY = [0x50, 0x50, 0x50, 0x50, 0x50, 0x50, 0x4D, 0x4D, 0x40, 0x1F]
 XAXIS = [0x21, 0x3E, 0x79, 0xA5, 0xB7, 0xBF, 0xC6, 0xCC, 0xD1, 0xD6]
 FLOOR = 0x10            # 0x10 already ghosts at room temperature
-VERSION = '1.4.6'
+VERSION = '1.4.7'
 # Measured shape, EXPERIMENTAL: freezer and heated-bed runs on ONE cluster (bench D11, 2026-11-14). Offsets from point 3
 # (x 0x79, about 15 C): the hot points get 0x04 more drive (the D11 took 0x20, but that overdrove the car D13 when warm), the cold points 0x1C less. Hotter needed more drive all the way
 # from -8 to 36 C, and cold overdrive washed the display out, so the factory's extra cold-end drive is dropped.
@@ -377,7 +377,7 @@ class Cluster:
             self.log('write not acknowledged, bytes unchanged, trying once more')
 
     CLOCK = 0x0213      # CPU RAM: year, month, day, hour, minute, second (binary; bit 7 of each is a flag). From the D11 firmware.
-    CLOCKS = (0x0213, 0x0211)   # D11, D13 (found 2026-11-19 in the car): read_clock uses whichever one ticks
+    CLOCKS = (0x0213, 0x0211, 0x021B)   # D11, D13, C5 4B0920933M D09 (issue #1): read_clock uses whichever one ticks
 
     @staticmethod
     def as_clock(b):
@@ -609,9 +609,12 @@ def apply_curve(port, curve=None, log=print, bl=None):
             cl.write16(r, list(img[r:r + 16]), list(want[r:r + 16]))
         cl.restart()
         after = cl.read_all()
-        bad = [i for i in range(2048) if after[i] != want[i] and i not in CLUSTER_MANAGED]
+        diff = [i for i in range(2048) if after[i] != want[i] and i not in CLUSTER_MANAGED]
+        bad = [i for i in diff if i // 16 * 16 in rows]           # only the rows we wrote can be our fault
         if bad:
             raise Fail('VERIFY FAILED at %s. Restore from %s' % (' '.join('%03X' % i for i in bad), bak))
+        if diff:                       # e.g. a C5's write counter at 0AA: the cluster updates these itself
+            log('changed by the cluster itself (not written by this app): %s' % ' '.join('%03X %02X>%02X' % (i, img[i], after[i]) for i in diff))
         log('written and verified')
         return bak
     finally:

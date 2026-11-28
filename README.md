@@ -142,6 +142,9 @@ MIT, see [LICENSE](LICENSE). You can use, change and share it, including in othe
 
 ## Changes
 
+**1.4.7 (2026-11-28)**
+- KOMBI+WEGFAHRS read and contrast write confirmed working on a C5 4B0 920 933 M (issue #1). The verify no longer fails on bytes the cluster changes by itself outside the written rows (its write counter). C5 D09 clock address added.
+
 **1.4.6 (2026-11-28)**
 - KOMBI+WEGFAHRS: one unlock attempt per run, no automatic retries. Repeated attempts locked a cluster out until the battery was disconnected.
 
