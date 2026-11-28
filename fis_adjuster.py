@@ -22,7 +22,7 @@ import serial
 FACTORY = [0x50, 0x50, 0x50, 0x50, 0x50, 0x50, 0x4D, 0x4D, 0x40, 0x1F]
 XAXIS = [0x21, 0x3E, 0x79, 0xA5, 0xB7, 0xBF, 0xC6, 0xCC, 0xD1, 0xD6]
 FLOOR = 0x10            # 0x10 already ghosts at room temperature
-VERSION = '1.4.3'
+VERSION = '1.4.4'
 # Measured shape, EXPERIMENTAL: freezer and heated-bed runs on ONE cluster (bench D11, 2026-11-14). Offsets from point 3
 # (x 0x79, about 15 C): the hot points get 0x04 more drive (the D11 took 0x20, but that overdrove the car D13 when warm), the cold points 0x1C less. Hotter needed more drive all the way
 # from -8 to 36 C, and cold overdrive washed the display out, so the factory's extra cold-end drive is dropped.
@@ -294,11 +294,10 @@ class Cluster:
         lvl = self.d1([0x53, 0x96, 0x04])
         if immo and not (len(lvl) > 4 and lvl[2] == 0x53 and lvl[3] == 7):   # they start at 3: seed/key to level 7
             seed = self.d1([0x53, 0x96, 0x01])
-            if seed[2] == 0x53 and len(seed) == 14 and seed[11] in VDO_SECRET7 and seed[12] == 0:
-                self.d1([0x53, 0x96, 0x02] + vdo_key(seed[3:13]))
-                lvl = self.d1([0x53, 0x96, 0x04])
-            if not (len(lvl) > 4 and lvl[2] == 0x53 and lvl[3] == 7):
-                raise Fail('access level not raised to 7 (version %02X, seed %s): please report' % (ver, hx(seed[3:-1])))
+            ok = seed[2] == 0x53 and len(seed) == 14 and seed[11] in VDO_SECRET7 and seed[12] == 0
+            r = self.d1([0x53, 0x96, 0x02] + vdo_key(seed[3:13])) if ok else [0, 0, 0]
+            if r[2] != 0x06:                # like VAG K+CAN Commander: an ACK here, then straight to reading
+                raise Fail('key refused (version %02X, seed %s, reply %s): please report' % (ver, hx(seed[3:-1]), hx(r[2:-1])))
         self.connected = True              # from here on Cancel is ignored: a job is never dropped half way
         CANCEL.clear()                     # a late press must not cancel a later reconnect or a safety restore
         self.log('connected: ' + name)

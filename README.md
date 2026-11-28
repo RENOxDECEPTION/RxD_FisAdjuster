@@ -142,6 +142,9 @@ MIT, see [LICENSE](LICENSE). You can use, change and share it, including in othe
 
 ## Changes
 
+**1.4.4 (2026-11-28)**
+- KOMBI+WEGFAHRS: after the key is accepted, go straight to reading (like VAG K+CAN Commander) instead of re-checking the access level.
+
 **1.4.3 (2026-11-28)**
 - KOMBI+WEGFAHRS: the ident check missed them (the cluster splits the word), seed/key unlock to access level 7, EEPROM read and written 8 bytes at a time. Based on a VAG K+CAN Commander trace from issue #1. Untested.
 
