@@ -22,7 +22,7 @@ import serial
 FACTORY = [0x50, 0x50, 0x50, 0x50, 0x50, 0x50, 0x4D, 0x4D, 0x40, 0x1F]
 XAXIS = [0x21, 0x3E, 0x79, 0xA5, 0xB7, 0xBF, 0xC6, 0xCC, 0xD1, 0xD6]
 FLOOR = 0x10            # 0x10 already ghosts at room temperature
-VERSION = '1.4.2'
+VERSION = '1.4.3'
 # Measured shape, EXPERIMENTAL: freezer and heated-bed runs on ONE cluster (bench D11, 2026-11-14). Offsets from point 3
 # (x 0x79, about 15 C): the hot points get 0x04 more drive (the D11 took 0x20, but that overdrove the car D13 when warm), the cold points 0x1C less. Hotter needed more drive all the way
 # from -8 to 36 C, and cold overdrive washed the display out, so the factory's extra cold-end drive is dropped.
@@ -250,7 +250,8 @@ class Cluster:
         self.outside = None                # outside temperature from measuring block 2, field 4 (cars only; None if not plausible)
         # KOMBI+WEGFAHRS units (immobilizer): straight to the unlock after the first ident, like kw1281test's
         # AudiC5Cluster: an "unlock additional commands" block (may be NAKed), then two mode passwords. Untested here.
-        immo = 'WEGFAHRS' in name
+        immo = 'WEGFAHRS' in name.replace(' ', '')   # the ident splits it: 'KOMBI+WEGFAH RS.'
+        self.step = 8 if immo else 16      # EEPROM bytes per read/write: these units take 8 (VAG K+CAN Commander trace)
         if not immo and not getattr(self, 'no_blocks', False):
             try:
                 self.send_block(0x29, [2])
@@ -291,8 +292,13 @@ class Cluster:
         else:
             raise Fail('password refused (version byte %02X)' % ver)
         lvl = self.d1([0x53, 0x96, 0x04])
-        if len(lvl) > 4 and lvl[2] == 0x53 and lvl[3] != 7:
-            self.log('access level %d, not 7: EEPROM access may fail (version byte %02X)' % (lvl[3], ver))
+        if immo and not (len(lvl) > 4 and lvl[2] == 0x53 and lvl[3] == 7):   # they start at 3: seed/key to level 7
+            seed = self.d1([0x53, 0x96, 0x01])
+            if seed[2] == 0x53 and len(seed) == 14 and seed[11] in VDO_SECRET7 and seed[12] == 0:
+                self.d1([0x53, 0x96, 0x02] + vdo_key(seed[3:13]))
+                lvl = self.d1([0x53, 0x96, 0x04])
+            if not (len(lvl) > 4 and lvl[2] == 0x53 and lvl[3] == 7):
+                raise Fail('access level not raised to 7 (version %02X, seed %s): please report' % (ver, hx(seed[3:-1])))
         self.connected = True              # from here on Cancel is ignored: a job is never dropped half way
         CANCEL.clear()                     # a late press must not cancel a later reconnect or a safety restore
         self.log('connected: ' + name)
@@ -323,19 +329,25 @@ class Cluster:
                 pass
         raise Fail('no reply to D1 %s (%s)' % (hx(body), '; '.join(seen[:3])))
 
+    def read16(self, a):
+        out = []
+        for c in range(a, a + 16, self.step):
+            r = self.d1([0x72, self.step, c >> 8, c & 0xFF])
+            if r[2] != 0x72 or len(r) != self.step + 4:
+                raise Fail('bad read reply at %03X' % c)
+            out += r[3:3 + self.step]
+        return out
+
     def read_all(self):
         img = bytearray()
         for a in range(0, 2048, 16):
             try:
-                r = self.d1([0x72, 0x10, a >> 8, a & 0xFF])
+                img += bytes(self.read16(a))
             except Fail:                   # session lost: log in again and carry on from here
                 self.log('connection hiccup at %03X, reconnecting' % a)
                 time.sleep(2)
                 self.login()
-                r = self.d1([0x72, 0x10, a >> 8, a & 0xFF])
-            if r[2] != 0x72 or len(r) != 20:
-                raise Fail('bad read reply at %03X' % a)
-            img += bytes(r[3:19])
+                img += bytes(self.read16(a))
         return img
 
     def read_twice(self):
@@ -347,14 +359,14 @@ class Cluster:
 
     def write16(self, adr, old, new):
         """Write 16 EEPROM bytes at adr. Never resends blind: if the ACK is lost, look at what is there now."""
-        cmd = [adr >> 8, adr & 0xFF]
         for attempt in (1, 2):
             try:
-                if self.d1([0x77, 0x10] + cmd + list(new), tries=1)[2] == 0x06:
+                if all(self.d1([0x77, self.step, c >> 8, c & 0xFF] + list(new[c - adr:c - adr + self.step]), tries=1)[2] == 0x06
+                       for c in range(adr, adr + 16, self.step)):
                     return
             except Fail:
                 pass
-            now = list(self.d1([0x72, 0x10] + cmd)[3:19])
+            now = self.read16(adr)
             if now == list(new):
                 return                                  # it was written, only the ACK got lost
             if now != list(old) or attempt == 2:
@@ -482,6 +494,33 @@ def curve_adr(img):
         if list(img[y - 11:y]) == [0x0A] + XAXIS:
             return y
     raise Fail('no contrast table at 0x26A or 0x681 (0x26A has %s). Unknown cluster, nothing written.' % hx(img[0x26A:0x275]))
+
+
+# VDO seed/key to access level 7 (immobilizer units). Port of kw1281test's VdoKeyFinder. Keyed by seed byte 8.
+# The 0x06 secret is brute-forced from two VAG K+CAN Commander pairs (issue #1): kw1281test's 2B 3A 58 41 fits only one.
+VDO_SECRET7 = {0x01: [0x55, 0x16, 0xA8, 0x94], 0x03: [0x98, 0xE1, 0x56, 0x5F], 0x06: [0x2B, 0x3A, 0x58, 0x71],
+               0x09: [0xFD, 0x8E, 0x31, 0x96], 0x0B: [0x87, 0xED, 0x34, 0x63], 0x0D: [0x0A, 0x5B, 0x41, 0x4F]}
+
+
+def vdo_key(seed):
+    """10-byte seed (reply to 53 96 01) -> 7 bytes for 53 96 02."""
+    s = list(VDO_SECRET7[seed[8]])
+    w = [seed[3], seed[7], seed[1], seed[5]]
+    y = w[0] & 7
+    for _ in range(y + 1):
+        s[3] = s[3] | (1 << y) if (s[0] ^ s[1] ^ s[2] ^ s[3]) & 0x40 else s[3] & ~(1 << y) & 0xFF
+        v = int.from_bytes(bytes(s), 'little')                   # rotate s3:s2:s1:s0 right by one
+        s = list(((v >> 1) | ((v & 1) << 31)).to_bytes(4, 'little'))
+    for x in range(2):
+        w = [w[0] ^ w[2], w[1] ^ w[3], w[0], w[1]]
+        v, n = w[1] << 8 | w[0], w[2] & 7                         # rotate w1:w0 left by n, then subtract the secret
+        v = ((((v << n) | (v >> (16 - n))) & 0xFFFF) - (s[2 * x + 1] << 8 | s[2 * x])) & 0xFFFF
+        w[0], w[1] = v & 0xFF, v >> 8
+    return [7, w[1], w[3], 0, w[0], 0, w[2]]
+
+
+assert vdo_key(bytes.fromhex('dbb1bb040a0e31880600')) == [7, 0x71, 0xA9, 0, 0x86, 0, 0x87]     # VAG K+CAN Commander traces
+assert vdo_key(bytes.fromhex('8b2876eee077a8840600')) == [7, 0x55, 0x41, 0, 0x44, 0, 0x48]
 
 
 def check_layout(img):
