@@ -47,12 +47,12 @@ Contact sheets: [bench](images/sweep_sheet.jpg), [car](images/car_sweep.jpg).
 
 ## What you need
 
-- A B5 VDO cluster (8D0 920 9xx, ident "B5-KOMBIINSTR. VDO"), a C5 A6/allroad VDO cluster (4B0 920 9xx or 4Z7 920 9xx, ident "C5-KOMBIINSTR. VDO"), or an A3 8L VDO cluster (8L0 920 9xx, ident "AB-KOMBIINSTR. VDO"). The app refuses anything else, including early 4B0 920 900 and later "KOMBI+WEGFAHRS" units.
+- A B5 VDO cluster (8D0 920 9xx, ident "B5-KOMBIINSTR. VDO"), a C5 A6/allroad VDO cluster (4B0 920 9xx or 4Z7 920 9xx, ident "C5-KOMBIINSTR. VDO"), or an A3 8L VDO cluster (8L0 920 9xx, ident "AB-KOMBIINSTR. VDO"). "KOMBI+WEGFAHRS" units (immobilizer in the cluster) are accepted too, contrast and backlight only. The app refuses anything else, including early 4B0 920 900 units.
 - An FTDI-based KKL / VAG-COM 409.1 K-line cable.
 - Python 3 with `pip install pyserial` (tkinter ships with Python on Windows; on Linux install `python3-tk`).
 - Ignition on. On a bench: +12 V on blue 23 and 1, ground on blue 7, 9 and 24, K-line on green 28.
 
-> **C5 and A3 support is EXPERIMENTAL.** Every C5 and A3 read and write is untested, on the bench and in a car: no C5 or A3 cluster has been connected to this tool yet. It is based only on EEPROM dumps (13 C5, 25 A3) that match the B5 layout byte for byte. **If you try it on a C5 or A3, please [open an issue](https://github.com/RENOxDECEPTION/RxD_FisAdjuster/issues) whether it worked or failed**, with your part number and ident.
+> **C5 and A3 support is EXPERIMENTAL.** Every C5 and A3 read and write is untested, on the bench and in a car: no C5 or A3 cluster has been connected to this tool yet. It is based only on EEPROM dumps (13 C5, 25 A3) that match the B5 layout byte for byte, plus 13 KOMBI+WEGFAHRS dumps that have the same table at 0x681. **If you try it on a C5 or A3, please [open an issue](https://github.com/RENOxDECEPTION/RxD_FisAdjuster/issues) whether it worked or failed**, with your part number and ident.
 
 ## Using the app
 
@@ -141,6 +141,10 @@ Use at your own risk. Keep your backup file.
 MIT, see [LICENSE](LICENSE). You can use, change and share it, including in other tools, as long as you keep the copyright notice and credit RxD FIS Adjuster by RENOxDECEPTION.
 
 ## Changes
+
+**1.4 (2026-11-28)**
+- KOMBI+WEGFAHRS clusters (C5 and A3 with the immobilizer in the cluster) accepted: same contrast table at 0x681. **Experimental and untested.** Odometer writes stay refused on them.
+- Fixed an ident with a garbled first character ("´B0920933M") being refused.
 
 **1.3.2 (2026-11-20)**
 - Measured shape: hot points now 0x04 darker instead of 0x20. The old value overdrove the car D13 in a warm cabin.

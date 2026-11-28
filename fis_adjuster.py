@@ -22,7 +22,7 @@ import serial
 FACTORY = [0x50, 0x50, 0x50, 0x50, 0x50, 0x50, 0x4D, 0x4D, 0x40, 0x1F]
 XAXIS = [0x21, 0x3E, 0x79, 0xA5, 0xB7, 0xBF, 0xC6, 0xCC, 0xD1, 0xD6]
 FLOOR = 0x10            # 0x10 already ghosts at room temperature
-VERSION = '1.3.2'
+VERSION = '1.4'
 # Measured shape, EXPERIMENTAL: freezer and heated-bed runs on ONE cluster (bench D11, 2026-11-14). Offsets from point 3
 # (x 0x79, about 15 C): the hot points get 0x04 more drive (the D11 took 0x20, but that overdrove the car D13 when warm), the cold points 0x1C less. Hotter needed more drive all the way
 # from -8 to 36 C, and cold overdrive washed the display out, so the factory's extra cold-end drive is dropped.
@@ -239,11 +239,11 @@ class Cluster:
             b = self.recv_block()
             if b[2] == 0x09:
                 break
-            ident.append(bytes(b[3:]).decode('latin1'))
+            ident.append(bytes(x & 0x7F for x in b[3:]).decode('latin1'))   # some send '4' as 0xB4
             self.send_block(0x09)
         name = ' '.join(s.strip() for s in ident[:3])
-        # B5 (8D0), C5 A6/allroad (4B0, 4Z7) and A3 8L (8L0) VDO clusters: same EEPROM layout. Later "KOMBI+WEGFAHRS"
-        # units keep the tables elsewhere: they get past this, but check_layout refuses them before anything is written.
+        # B5 (8D0), C5 A6/allroad (4B0, 4Z7) and A3 8L (8L0) VDO clusters. "KOMBI+WEGFAHRS" units (immobilizer in the
+        # cluster) keep the contrast table at 0x681 instead of 0x26A: see curve_adr.
         if not ident or not ident[0].startswith(('8D0920', '4B0920', '4Z7920', '8L0920')) or 'VDO' not in ''.join(ident[1:3]):
             raise Fail('not a B5/C5/A3 VDO cluster: %r' % name)
         self.ident = name
@@ -445,16 +445,30 @@ class Cluster:
             self.log('could not put the clock back: set it by hand')
 
     def write_row(self, img, curve):
-        row = list(img[0x270:0x280])
-        row[5:15] = curve
-        self.write16(0x270, list(img[0x270:0x280]), row)
+        y, want = curve_adr(img), bytearray(img)
+        want[y:y + 10] = bytes(curve)
+        for r in range(0, 2048, 16):
+            if want[r:r + 16] != img[r:r + 16]:
+                self.write16(r, list(img[r:r + 16]), list(want[r:r + 16]))
         self.restart()
 
 
+# Where the 10 contrast bytes start: 0x275 (table at 0x26A) on B5/C5/A3, 0x68C (table at 0x681) on KOMBI+WEGFAHRS units.
+# Those have a second curve at 0x696, but it is 50 50 50 50 50 50 4D 4D 40 20 in all 13 dumps seen while the first one
+# differs per unit (factory calibrated), so only the first is used.
+CURVE_AT = (0x275, 0x68C)
+
+
+def curve_adr(img):
+    for y in CURVE_AT:
+        if list(img[y - 11:y]) == [0x0A] + XAXIS:
+            return y
+    raise Fail('no contrast table at 0x26A or 0x681 (0x26A has %s). Unknown cluster, nothing written.' % hx(img[0x26A:0x275]))
+
+
 def check_layout(img):
-    if list(img[0x26A:0x275]) != [0x0A] + XAXIS:
-        raise Fail('EEPROM 0x26A is %s, not the known layout. Unknown cluster, nothing written.' % hx(img[0x26A:0x275]))
-    return list(img[0x275:0x27F])
+    y = curve_adr(img)
+    return list(img[y:y + 10])
 
 
 # Backlight tables, same count / x / y format as the contrast table. EXPERIMENTAL: bench-tested on one D11 only.
@@ -518,15 +532,16 @@ def apply_curve(port, curve=None, log=print, bl=None):
         check_layout(img)
         want = bytearray(img)
         if curve is not None:
-            want[0x275:0x27F] = bytes(clamp(curve))
-            log('contrast ' + hx(want[0x275:0x27F]))
+            y = curve_adr(img)
+            want[y:y + 10] = bytes(clamp(curve))
+            log('contrast ' + hx(want[y:y + 10]))
         if bl is not None:
             if bl_read(img) is None:
                 raise Fail('the backlight tables in this cluster are not the known layout. Nothing written.')
             for adr, v in zip(BL_ADR, bl):
                 want[adr] = v
             log('backlight FIS %s, clock %s' % (bl_text(bl, 'fis'), bl_text(bl, 'clock')))
-        rows = [r for r in (0x200, 0x210, 0x270) if want[r:r + 16] != img[r:r + 16]]
+        rows = [r for r in range(0, 2048, 16) if want[r:r + 16] != img[r:r + 16]]
         if not rows:
             log('nothing to change')
             return bak
@@ -568,7 +583,8 @@ def set_odometer(port, km, log=print):
         img = cl.read_twice()
         bak = backup(img)
         log('backup: ' + bak)
-        check_layout(img)                        # only clusters with the known EEPROM layout
+        if curve_adr(img) != 0x275:              # only the B5/C5/A3 layout: the immobilizer units are untested
+            raise Fail('odometer: not supported on KOMBI+WEGFAHRS clusters. Nothing written.')
         old = ring_km(img)                       # refuses a ring it does not understand
         new = ring_bytes(km)
         log('odometer %d km -> %d km' % (old, km))
@@ -619,7 +635,7 @@ def probe(port, ask, log=print):
             if a is None:
                 log('cancelled, putting your curve back')
                 cl.write_row(img, orig)
-                if cl.read_all()[0x275:0x27F] != bytes(orig):
+                if check_layout(cl.read_all()) != orig:
                     raise Fail('could not restore the original curve. Use restore with the backup.')
                 return 'cancelled, original curve restored', []
             if a:
@@ -627,7 +643,7 @@ def probe(port, ask, log=print):
             elif seen:
                 break                     # only the one or two points around the current x light up: done
         cl.write_row(img, orig)
-        if cl.read_all()[0x275:0x27F] != bytes(orig):
+        if check_layout(cl.read_all()) != orig:
             raise Fail('could not restore the original curve. Use restore with the backup.')
         log('original curve restored')
         if not seen:
@@ -952,7 +968,7 @@ def gui():
             img = open(f, 'rb').read()
             if len(img) != 2048:
                 return messagebox.showerror('FIS Adjuster', 'not a 2048-byte backup')
-            set_new(list(img[0x275:0x27F]))
+            set_new(check_layout(img))
             if state['bl'] is not None and bl_read(img):
                 bl_base(bl_read(img))
             log('loaded contrast and backlight from the backup into "new": press Write to apply')
@@ -1114,7 +1130,7 @@ def main():
         new = (clamp([v - a.n for v in cur]) if a.cmd == 'shift' else
                shaped(cur, a.which == 'measured') if a.cmd == 'shape' else
                clamp([int(v, 16) for v in a.curve.split()]) if a.cmd == 'set' else
-               list(open(a.file, 'rb').read()[0x275:0x27F]))
+               check_layout(open(a.file, 'rb').read()))
         if len(new) != 10:
             raise Fail('need 10 values')
         print('curve new   :', hx(new))
